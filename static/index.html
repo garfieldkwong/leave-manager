@@ -1,0 +1,608 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>個人請假管理系統 · Outlook 自動觸發版</title>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <header class="topbar">
+      <div class="topbar-inner">
+        <div class="brand">
+          <div class="brand-icon" aria-hidden="true">📅</div>
+          <div>
+            <h1>個人請假管理系統</h1>
+            <p class="brand-sub">Outlook 自動轉發整合 · 本機 SQLite 儲存</p>
+          </div>
+        </div>
+        <nav class="nav-tabs" role="tablist">
+          <button class="nav-tab active" data-tab="dashboard" role="tab">假期餘額</button>
+          <button class="nav-tab" data-tab="apply" role="tab">申請請假</button>
+          <button class="nav-tab" data-tab="records" role="tab">請假記錄</button>
+          <button class="nav-tab" data-tab="sync" role="tab">同步查詢</button>
+          <button class="nav-tab" data-tab="settings" role="tab">設定 &amp; Outlook 指引</button>
+        </nav>
+        <div class="topbar-right">
+          <button type="button" id="topbarAnnualBalance" class="al-balance-pill" onclick="openAdjustQuotaModal('annual')" title="點擊快速調整年假額度">
+            🏖️ 年假餘額：<strong>—</strong>
+          </button>
+          <div class="year-picker-wrap">
+            <label for="globalYear">年份</label>
+            <select id="globalYear" class="select-sm"></select>
+          </div>
+        </div>
+      </div>
+    </header>
+
+    <main class="main-content">
+      <!-- Setup Reminder Banner -->
+      <div id="setupBanner" class="banner banner-info hidden">
+        <div>
+          <strong>尚未完成 Outlook 觸發郵件設定：</strong>
+          請到「設定 &amp; Outlook 指引」填寫你的公司信箱與 SMTP 資訊，即可一鍵寄出觸發信讓 Outlook 自動轉發到 <code id="bannerHrEmail">holiday@company.com</code>。
+        </div>
+        <button class="btn btn-sm btn-primary" onclick="switchTab('settings')">前往設定</button>
+      </div>
+
+      <!-- TAB 1: DASHBOARD -->
+      <section id="tab-dashboard" class="tab-panel active">
+        <div class="section-header">
+          <div>
+            <h2><span id="dashYearTitle"></span> 年度假期餘額總覽</h2>
+            <p class="muted">年假於每年 <strong>1 月 1 日</strong> 重置（預設 20 天，可隨時調整）；特別假 (SPL) 採純記錄制。取消請假直接刪除記錄即可退回餘額。</p>
+          </div>
+          <div class="header-actions">
+            <button class="btn btn-secondary" onclick="switchTab('sync')">📥 匯入公司查詢</button>
+            <button class="btn btn-primary" onclick="switchTab('apply')">＋ 申請請假</button>
+          </div>
+        </div>
+
+        <div id="balanceCards" class="balance-grid"></div>
+
+        <div class="dashboard-lower">
+          <div class="card">
+            <div class="card-header">
+              <h3>即將到來的假期</h3>
+              <button class="btn btn-ghost btn-sm" onclick="switchTab('records')">查看全部記錄 →</button>
+            </div>
+            <div id="upcomingList" class="upcoming-list"></div>
+          </div>
+
+          <div class="card">
+            <div class="card-header">
+              <h3>Outlook 自動轉發流程狀態</h3>
+              <button class="btn btn-ghost btn-sm" onclick="switchTab('settings')">修改設定 →</button>
+            </div>
+            <div id="outlookStatusBox" class="status-flow"></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB 2: APPLY LEAVE -->
+      <section id="tab-apply" class="tab-panel">
+        <div class="section-header">
+          <div>
+            <h2>申請請假</h2>
+            <p class="muted">支援全日及半日（AM / PM），自動扣除週末與已設定的公眾假期。</p>
+          </div>
+        </div>
+
+        <div class="apply-grid">
+          <!-- Left: Form -->
+          <div class="card">
+            <form id="applyForm" class="form-stack">
+              <div class="form-group">
+                <label class="label-title">假別</label>
+                <div class="pill-group" id="leaveTypePills">
+                  <button type="button" class="pill active" data-type="annual">🏖️ 年假 (AL)</button>
+                  <button type="button" class="pill" data-type="sick">🩺 病假 (SL)</button>
+                  <button type="button" class="pill" data-type="special">✨ 特別假 (SPL)</button>
+                </div>
+                <input type="hidden" id="applyLeaveType" value="annual" />
+              </div>
+
+              <div class="form-group hidden" id="specialSubtypeWrap">
+                <label for="applySpecialSubtype">特別假類型（選填）</label>
+                <input type="text" id="applySpecialSubtype" placeholder="例如：婚假、恩恤假、生日假、進修假" />
+              </div>
+
+              <div class="form-row-2">
+                <div class="form-group">
+                  <label for="applyStartDate">開始日期</label>
+                  <input type="date" id="applyStartDate" required />
+                </div>
+                <div class="form-group">
+                  <label for="applyEndDate">結束日期</label>
+                  <input type="date" id="applyEndDate" required />
+                </div>
+              </div>
+
+              <!-- Same-day session -->
+              <div class="form-group" id="sameDaySessionWrap">
+                <label for="applySameDaySession">請假時段（單日）</label>
+                <select id="applySameDaySession">
+                  <option value="full">全日 (1.0 天)</option>
+                  <option value="am">上午 AM (0.5 天)</option>
+                  <option value="pm">下午 PM (0.5 天)</option>
+                </select>
+              </div>
+
+              <!-- Multi-day sessions -->
+              <div class="form-row-2 hidden" id="multiDaySessionWrap">
+                <div class="form-group">
+                  <label for="applyStartSession">開始日時段</label>
+                  <select id="applyStartSession">
+                    <option value="full">全日（由上午開始）</option>
+                    <option value="pm">下午 PM 開始 (-0.5 天)</option>
+                  </select>
+                </div>
+                <div class="form-group">
+                  <label for="applyEndSession">結束日時段</label>
+                  <select id="applyEndSession">
+                    <option value="full">全日（至下班）</option>
+                    <option value="am">上午 AM 結束 (-0.5 天)</option>
+                  </select>
+                </div>
+              </div>
+
+              <!-- Calculation Summary -->
+              <div id="calcSummary" class="calc-box">
+                <div class="calc-main">
+                  <span>預計請假天數</span>
+                  <strong id="calcDaysValue">0 天</strong>
+                </div>
+                <div id="calcBalanceRow" class="calc-sub"></div>
+                <div id="calcExcludedRow" class="calc-excluded"></div>
+              </div>
+
+              <div class="form-group">
+                <label for="applyReason">原因 / 備註</label>
+                <textarea id="applyReason" rows="3" placeholder="例如：家庭旅行 / 看醫生（會補交醫生紙）"></textarea>
+              </div>
+
+              <div class="form-actions">
+                <button type="button" id="btnSubmitAndSend" class="btn btn-primary btn-lg">
+                  ✉️ 寄出郵件並記錄申請
+                </button>
+                <button type="button" id="btnSubmitOnly" class="btn btn-secondary">
+                  💾 僅手動記錄（不寄信）
+                </button>
+              </div>
+              <p class="form-hint">
+                郵件成功寄出即完成請假申請並立即寫入本機記錄與扣除餘額；若寄信失敗則不會寫入記錄。
+              </p>
+            </form>
+          </div>
+
+          <!-- Right: Live Email Preview -->
+          <div class="card">
+            <div class="card-header">
+              <h3>觸發郵件即時預覽</h3>
+              <div class="header-actions">
+                <button type="button" id="btnResetPreview" class="btn btn-ghost btn-sm">重設為範本</button>
+                <button type="button" id="btnCopyEmail" class="btn btn-secondary btn-sm">📋 複製內容</button>
+              </div>
+            </div>
+            <div class="email-meta-bar">
+              <div><span class="meta-label">寄至公司信箱：</span><strong id="previewTo">（未設定）</strong></div>
+              <div><span class="meta-label">Outlook 將轉發至：</span><span id="previewHrTarget">holiday@company.com</span></div>
+              <div><span class="meta-label">觸發關鍵字：</span><code id="previewTriggerTag">[LEAVE-AUTO]</code></div>
+            </div>
+            <div class="form-stack">
+              <div class="form-group">
+                <label for="previewSubject">郵件主旨（預設：{姓名} AL / SL / SPL，可直接微調）</label>
+                <input type="text" id="previewSubject" />
+              </div>
+              <div class="form-group">
+                <label for="previewBody">郵件內文（全日僅顯示日期，半日自動附帶 AM / PM）</label>
+                <textarea id="previewBody" rows="7" class="mono-textarea"></textarea>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB 3: RECORDS -->
+      <section id="tab-records" class="tab-panel">
+        <div class="section-header">
+          <div>
+            <h2>請假記錄</h2>
+            <p class="muted">所有已發送或匯入的請假皆記錄於此；如需取消請假，直接勾選或點擊「刪除」即可立即退回餘額。</p>
+          </div>
+          <div class="header-actions">
+            <button class="btn btn-danger btn-sm hidden" id="btnBatchDelete">🗑️ 刪除已選 (<span id="selectedCount">0</span>)</button>
+            <button class="btn btn-primary btn-sm" onclick="switchTab('sync')">📥 匯入公司查詢</button>
+            <button class="btn btn-secondary btn-sm" id="btnExportCsv">⬇️ 匯出 CSV (Excel)</button>
+            <button class="btn btn-secondary btn-sm" id="btnExportBackup">⬇️ 備份 JSON</button>
+          </div>
+        </div>
+
+        <div class="card filter-card">
+          <div class="filter-row">
+            <select id="filterYear">
+              <option value="">全部年份</option>
+            </select>
+            <select id="filterType">
+              <option value="">全部假別</option>
+              <option value="annual">年假 (AL)</option>
+              <option value="sick">病假 (SL)</option>
+              <option value="special">特別假 (SPL)</option>
+            </select>
+            <input type="text" id="filterSearch" placeholder="搜尋日期或備註..." />
+          </div>
+        </div>
+
+        <div class="card table-card">
+          <div class="table-wrap">
+            <table class="records-table">
+              <thead>
+                <tr>
+                  <th class="col-check"><input type="checkbox" id="selectAllRecords" aria-label="全選" /></th>
+                  <th>日期與時段</th>
+                  <th>假別</th>
+                  <th>天數</th>
+                  <th>原因 / 備註</th>
+                  <th>郵件狀態</th>
+                  <th class="text-right">操作</th>
+                </tr>
+              </thead>
+              <tbody id="recordsTbody"></tbody>
+            </table>
+          </div>
+          <div id="recordsEmpty" class="empty-state hidden">
+            目前沒有符合條件的請假記錄。
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB 4: SYNC FROM COMPANY QUERY -->
+      <section id="tab-sync" class="tab-panel">
+        <div class="section-header">
+          <div>
+            <h2>從公司查詢郵件同步請假記錄</h2>
+            <p class="muted">直接貼上公司查詢回覆的純文字內容，自動解析 AL / SL / SPL 明細並比對更新本機記錄與餘額。</p>
+          </div>
+        </div>
+
+        <div class="sync-grid">
+          <!-- Left: Paste Input & Options -->
+          <div class="card">
+            <div class="card-header">
+              <h3>貼上公司查詢結果</h3>
+              <div class="header-actions">
+                <button type="button" class="btn btn-ghost btn-sm" id="btnSyncSample">填入格式範例</button>
+                <button type="button" class="btn btn-secondary btn-sm" id="btnSyncClear">清空</button>
+              </div>
+            </div>
+
+            <div class="form-stack">
+              <div class="form-group">
+                <label for="syncQueryText">查詢郵件內容</label>
+                <textarea
+                  id="syncQueryText"
+                  rows="15"
+                  class="mono-textarea"
+                  placeholder="User: Alex&#10;&#10;Month: 2026-01 to 2026-12&#10;&#10;AL Quantity: 2.5 Day(s)&#10;SL Quantity: 1 Day(s)&#10;SPL Quantity: 0 Day(s)&#10;&#10;Leave Details:&#10;2026-01-02 Alex AL&#10;2026-02-09 Alex AL&#10;2026-02-13 Alex AL AM"
+                ></textarea>
+              </div>
+
+              <div class="form-group">
+                <span class="label-title">同步模式</span>
+                <div class="sync-mode-group">
+                  <label class="sync-mode-option">
+                    <input type="radio" name="syncMode" value="merge" checked />
+                    <div>
+                      <strong>合併更新（推薦）</strong>
+                      <p class="form-hint">新增公司報表中缺少的記錄；保留本機其他未出現在報表的記錄。</p>
+                    </div>
+                  </label>
+                  <label class="sync-mode-option">
+                    <input type="radio" name="syncMode" value="replace_range" />
+                    <div>
+                      <strong>依查詢月份範圍完全同步</strong>
+                      <p class="form-hint">以公司查詢結果為準，新增缺少的記錄，並移除查詢月份範圍內未列於報表的本機記錄。</p>
+                    </div>
+                  </label>
+                </div>
+              </div>
+
+              <div class="form-actions">
+                <button type="button" id="btnSyncPreview" class="btn btn-secondary">🔍 解析預覽</button>
+                <button type="button" id="btnSyncApply" class="btn btn-primary btn-lg" disabled>
+                  ✅ 確認更新記錄
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <!-- Right: Parsed Preview & Diff -->
+          <div class="card">
+            <div class="card-header">
+              <h3>解析與比對預覽</h3>
+              <span id="syncStatusBadge" class="badge badge-unsent">等待貼上內容</span>
+            </div>
+
+            <div id="syncPreviewEmpty" class="empty-state">
+              <p style="margin:0 0 8px">在左側貼上公司查詢郵件內容後，這裡會即時顯示：</p>
+              <p class="muted">1. AL / SL / SPL 統計與明細核對<br />2. 將新增或已存在的記錄清單<br />3. 任何格式警告或本機差異</p>
+            </div>
+
+            <div id="syncPreviewError" class="banner banner-danger hidden"></div>
+
+            <div id="syncPreviewContent" class="hidden">
+              <div id="syncMetaBar" class="email-meta-bar"></div>
+              <div id="syncQtyGrid" class="sync-qty-grid"></div>
+              <div id="syncDiffSummary" class="sync-diff-chips"></div>
+              <div id="syncWarningsBox" class="sync-warnings hidden"></div>
+
+              <div class="sync-table-wrap">
+                <table class="records-table compact-table">
+                  <thead>
+                    <tr>
+                      <th>日期</th>
+                      <th>假別</th>
+                      <th>時段</th>
+                      <th>天數</th>
+                      <th>同步動作</th>
+                    </tr>
+                  </thead>
+                  <tbody id="syncPreviewTbody"></tbody>
+                </table>
+              </div>
+
+              <div id="syncExtraRecords" class="sync-extra-box hidden"></div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB 5: SETTINGS & OUTLOOK GUIDE -->
+      <section id="tab-settings" class="tab-panel">
+        <div class="section-header">
+          <div>
+            <h2>設定與 Outlook 自動轉發指引</h2>
+            <p class="muted">所有設定皆儲存在本機 SQLite 資料庫，不會上傳至任何外部伺服器。</p>
+          </div>
+        </div>
+
+        <div class="settings-grid">
+          <!-- 1. Annual Quotas -->
+          <div class="card">
+            <div class="card-header">
+              <h3>1. 年度假期額度（<span id="quotaYearLabel"></span> 年）</h3>
+              <button class="btn btn-primary btn-sm" id="btnSaveQuotas">儲存額度</button>
+            </div>
+            <p class="muted small-mb">年假於每年 <strong>1 月 1 日</strong> 重置（預設 20 天）。特別假 (SPL) 採純記錄制，不設額度上限。</p>
+            <div class="default-quota-row">
+              <label for="qDefaultAnnualEnt">每年 1/1 重置預設年假（天）</label>
+              <input type="number" step="0.5" min="0" id="qDefaultAnnualEnt" value="20" />
+            </div>
+            <div class="quota-table-wrap">
+              <table class="quota-table">
+                <thead>
+                  <tr>
+                    <th>假別</th>
+                    <th>年度額度 (天)</th>
+                    <th>結轉 / 調整 (天)</th>
+                    <th>備註</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr>
+                    <td><strong>🏖️ 年假 (AL)</strong></td>
+                    <td><input type="number" step="0.5" min="0" id="qAnnualEnt" /></td>
+                    <td><input type="number" step="0.5" id="qAnnualCarry" /></td>
+                    <td><input type="text" id="qAnnualNote" placeholder="例如：含去年結轉" /></td>
+                  </tr>
+                  <tr>
+                    <td><strong>🩺 病假 (SL)</strong></td>
+                    <td><input type="number" step="0.5" min="0" id="qSickEnt" /></td>
+                    <td><input type="number" step="0.5" id="qSickCarry" /></td>
+                    <td><input type="text" id="qSickNote" placeholder="例如：有薪病假" /></td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <!-- 2. Public Holidays -->
+          <div class="card">
+            <div class="card-header">
+              <h3>2. 公眾假期管理（自動排除計假）</h3>
+              <div class="preset-buttons">
+                <button class="btn btn-secondary btn-sm" onclick="importHolidayPreset('HK_2026')">匯入香港 2026</button>
+                <button class="btn btn-secondary btn-sm" onclick="importHolidayPreset('HK_2027')">匯入香港 2027</button>
+                <button class="btn btn-secondary btn-sm" onclick="importHolidayPreset('TW_2026')">匯入台灣 2026</button>
+                <button class="btn btn-secondary btn-sm" onclick="importHolidayPreset('TW_2027')">匯入台灣 2027</button>
+              </div>
+            </div>
+            <form id="holidayForm" class="holiday-add-row">
+              <input type="date" id="newHolidayDate" required />
+              <input type="text" id="newHolidayName" placeholder="假期名稱（例如：公司紀念日）" required />
+              <button type="submit" class="btn btn-primary btn-sm">＋ 新增</button>
+            </form>
+            <div id="holidayList" class="holiday-list"></div>
+          </div>
+
+          <!-- 3. Profile & Outlook Trigger Template -->
+          <div class="card">
+            <div class="card-header">
+              <h3>3. 個人資料與郵件範本</h3>
+              <div class="preset-buttons">
+                <button type="button" class="btn btn-ghost btn-sm" id="btnResetDefaultTemplate">重設預設範本</button>
+                <button class="btn btn-primary btn-sm" id="btnSaveProfileSettings">儲存設定</button>
+              </div>
+            </div>
+            <div class="form-stack">
+              <div class="form-row-3">
+                <div class="form-group">
+                  <label for="setEmployeeName">你的姓名</label>
+                  <input type="text" id="setEmployeeName" placeholder="例如：Alex" />
+                </div>
+                <div class="form-group">
+                  <label for="setEmployeeId">員工編號（選填）</label>
+                  <input type="text" id="setEmployeeId" placeholder="例如：EMP-1024" />
+                </div>
+                <div class="form-group">
+                  <label for="setDepartment">部門（選填）</label>
+                  <input type="text" id="setDepartment" placeholder="例如：Engineering" />
+                </div>
+              </div>
+
+              <div class="form-row-2">
+                <div class="form-group">
+                  <label for="setCompanyEmail">你的公司 Email（Web App 寄信目標）</label>
+                  <input type="email" id="setCompanyEmail" placeholder="you@company.com" />
+                </div>
+                <div class="form-group">
+                  <label for="setHrEmail">公司請假信箱（Outlook 轉發目標）</label>
+                  <input type="email" id="setHrEmail" placeholder="holiday@company.com" />
+                </div>
+              </div>
+
+              <div class="form-row-2">
+                <div class="form-group">
+                  <label for="setTriggerTag">Outlook 觸發關鍵字（選填，用於郵件標頭或主旨變數）</label>
+                  <input type="text" id="setTriggerTag" placeholder="[LEAVE-AUTO]（可留空）" />
+                </div>
+                <div class="form-group">
+                  <label for="setManagerEmail">主管 Email（選填，下載 .eml 時會自動帶入 CC）</label>
+                  <input type="email" id="setManagerEmail" placeholder="manager@company.com" />
+                </div>
+              </div>
+
+              <div class="form-group">
+                <label for="setSubjectTpl">郵件主旨範本（預設：<code>{employee_name} {leave_type_code}</code>）</label>
+                <input type="text" id="setSubjectTpl" />
+              </div>
+
+              <div class="form-group">
+                <label for="setBodyTpl">郵件內文範本（預設：<code>{leave_dates_lines}</code>）</label>
+                <textarea id="setBodyTpl" rows="6" class="mono-textarea"></textarea>
+                <p class="form-hint">
+                  可用變數：<code>{employee_name}</code> <code>{leave_type_code}</code> (AL/SL/SPL) <code>{leave_dates_lines}</code> (全日為 <code>YYYY-MM-DD</code>，半日為 <code>YYYY-MM-DD AM/PM</code>)
+                  <code>{date}</code> <code>{session_code}</code> <code>{session_suffix}</code> <code>{trigger_tag}</code>
+                  <code>{leave_type_label}</code> <code>{leave_type_en}</code> <code>{start_date}</code> <code>{end_date}</code>
+                  <code>{date_range_text}</code> <code>{days}</code> <code>{reason}</code> <code>{remaining_after}</code>
+                </p>
+              </div>
+            </div>
+          </div>
+
+          <!-- 4. SMTP Settings -->
+          <div class="card">
+            <div class="card-header">
+              <h3>4. SMTP 寄信設定（發送到你的公司信箱）</h3>
+              <div class="preset-buttons">
+                <button type="button" class="btn btn-ghost btn-sm" onclick="applySmtpPreset('gmail')">套用 Gmail</button>
+                <button type="button" class="btn btn-ghost btn-sm" onclick="applySmtpPreset('outlook')">套用 Outlook.com</button>
+                <button type="button" class="btn btn-primary btn-sm" id="btnSaveSmtpSettings">儲存 SMTP</button>
+              </div>
+            </div>
+            <p class="muted small-mb">
+              建議使用你的個人信箱（例如 Gmail 搭配「應用程式密碼 / App Password」）寄信到你的公司信箱，以便觸發公司 Outlook 規則。
+            </p>
+            <div class="form-stack">
+              <div class="form-row-3">
+                <div class="form-group">
+                  <label for="setSmtpHost">SMTP 伺服器</label>
+                  <input type="text" id="setSmtpHost" placeholder="smtp.gmail.com" />
+                </div>
+                <div class="form-group">
+                  <label for="setSmtpPort">連接埠 (Port)</label>
+                  <input type="number" id="setSmtpPort" placeholder="587" />
+                </div>
+                <div class="form-group">
+                  <label for="setSmtpSecurity">加密方式</label>
+                  <select id="setSmtpSecurity">
+                    <option value="starttls">STARTTLS (建議，Port 587)</option>
+                    <option value="ssl">SSL/TLS (Port 465)</option>
+                    <option value="none">無加密 (Port 25)</option>
+                  </select>
+                </div>
+              </div>
+
+              <div class="form-row-2">
+                <div class="form-group">
+                  <label for="setSmtpUser">SMTP 帳號（寄件信箱）</label>
+                  <input type="text" id="setSmtpUser" placeholder="your.personal@gmail.com" />
+                </div>
+                <div class="form-group">
+                  <label for="setSmtpPass">SMTP 密碼 / 應用程式密碼</label>
+                  <input type="password" id="setSmtpPass" placeholder="Gmail 請填 16 位應用程式密碼（留空保留原密碼）" />
+                  <span id="smtpPassStatus" class="form-hint"></span>
+                  <span class="form-hint">Gmail 必須使用 <a href="https://myaccount.google.com/apppasswords" target="_blank" rel="noopener">Google 16 位應用程式密碼</a>（可含空格，系統會自動處理）</span>
+                </div>
+              </div>
+
+              <div class="form-row-2">
+                <div class="form-group">
+                  <label for="setSmtpFrom">顯示寄件地址（預設同 SMTP 帳號）</label>
+                  <input type="email" id="setSmtpFrom" placeholder="your.personal@gmail.com" />
+                </div>
+                <div class="form-group">
+                  <label for="setSmtpFromName">寄件顯示名稱</label>
+                  <input type="text" id="setSmtpFromName" placeholder="Leave Manager" />
+                </div>
+              </div>
+
+              <div class="form-actions">
+                <button type="button" class="btn btn-secondary btn-sm" id="btnTestEmailSafe">
+                  🧪 安全測試寄信（不含觸發關鍵字）
+                </button>
+                <button type="button" class="btn btn-secondary btn-sm" id="btnTestEmailTrigger">
+                  🚀 實測觸發寄信（含關鍵字，會觸發 Outlook 規則）
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <!-- 5. Outlook Trigger Guide -->
+          <div class="card full-span">
+            <div class="card-header">
+              <h3>5. 公司 Outlook 自動轉發設定步驟（依你的設定即時產生）</h3>
+            </div>
+            <div id="outlookGuideContent" class="guide-grid"></div>
+          </div>
+
+          <!-- 6. Backup & Restore -->
+          <div class="card full-span">
+            <div class="card-header">
+              <h3>6. 資料備份與還原</h3>
+            </div>
+            <div class="backup-row">
+              <p class="muted">資料以 SQLite 資料庫持久化保存（Docker 模式存於 Named Volume <code>leave-manager-data</code>，本機直接執行時存於 <code>data/leave_manager.db</code>），你也可以隨時匯出 JSON 備份或匯入既有備份。</p>
+              <div class="header-actions">
+                <button class="btn btn-secondary btn-sm" id="btnBackupJson2">⬇️ 匯出完整 JSON 備份</button>
+                <label class="btn btn-secondary btn-sm file-btn">
+                  ⬆️ 匯入 JSON 備份
+                  <input type="file" id="importBackupFile" accept=".json,application/json" hidden />
+                </label>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- MODAL: Email / Edit -->
+  <div id="modalBackdrop" class="modal-backdrop hidden">
+    <div class="modal-box">
+      <div class="modal-header">
+        <h3 id="modalTitle">詳細資料</h3>
+        <button class="btn-icon" id="modalCloseBtn" aria-label="關閉">✕</button>
+      </div>
+      <div id="modalBody" class="modal-body"></div>
+      <div id="modalFooter" class="modal-footer"></div>
+    </div>
+  </div>
+
+  <!-- TOAST -->
+  <div id="toastContainer" class="toast-container"></div>
+
+  <script src="/app.js"></script>
+</body>
+</html>
